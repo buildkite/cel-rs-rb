@@ -14,7 +14,7 @@ use std::ffi::c_void;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 mod errors {
     use magnus::prelude::*;
@@ -176,6 +176,33 @@ impl CancellationTokenWrap {
 
     fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Relaxed)
+    }
+}
+
+#[derive(Default)]
+#[magnus::wrap(class = "CEL::Metrics", free_immediately, size)]
+struct MetricsWrap {
+    compile_elapsed: Mutex<Option<Duration>>,
+    evaluation_elapsed: Mutex<Option<Duration>>,
+}
+
+impl MetricsWrap {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn compile_elapsed(&self) -> Option<f64> {
+        self.compile_elapsed
+            .lock()
+            .unwrap()
+            .map(|e| e.as_secs_f64())
+    }
+
+    fn evaluation_elapsed(&self) -> Option<f64> {
+        self.evaluation_elapsed
+            .lock()
+            .unwrap()
+            .map(|e| e.as_secs_f64())
     }
 }
 
@@ -445,8 +472,10 @@ impl ProgramWrap {
         source: String,
         extensions: Vec<String>,
         max_iterations: u64,
+        metrics: Option<Obj<MetricsWrap>>,
     ) -> Result<Self, Error> {
         let ruby = Ruby::get().expect("ruby runtime");
+        let started = Instant::now();
         let mut env = cel::Env::stdlib();
         env.set_options(cel::RuntimeOptions::default().with_max_iterations(max_iterations));
         for name in extensions {
@@ -467,7 +496,11 @@ impl ProgramWrap {
                 .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
         }
         let env = Arc::new(env);
-        env.compile(&source)
+        let compiled = env.compile(&source);
+        if let Some(metrics) = &metrics {
+            *metrics.compile_elapsed.lock().unwrap() = Some(started.elapsed());
+        }
+        compiled
             .map(|inner| Self { inner, env })
             .map_err(|e: ParseErrors| errors::parse(e.to_string()))
     }
@@ -476,8 +509,9 @@ impl ProgramWrap {
         &self,
         timeout: Option<f64>,
         interrupt: Option<Obj<CancellationTokenWrap>>,
+        metrics: Option<Obj<MetricsWrap>>,
     ) -> Result<Value, Error> {
-        self.execute_with_context(&ContextWrap::new(false), timeout, interrupt)
+        self.execute_with_context(&ContextWrap::new(false), timeout, interrupt, metrics)
     }
 
     fn execute_with_context(
@@ -485,6 +519,7 @@ impl ProgramWrap {
         context: &ContextWrap,
         timeout: Option<f64>,
         interrupt: Option<Obj<CancellationTokenWrap>>,
+        metrics: Option<Obj<MetricsWrap>>,
     ) -> Result<Value, Error> {
         let ruby = Ruby::get().expect("ruby runtime");
         let timeout = timeout
@@ -520,9 +555,20 @@ impl ProgramWrap {
             ctx.set_interrupt(&signal);
         }
 
-        let run = || self.inner.execute(&ctx);
-        let result = panic::catch_unwind(AssertUnwindSafe(|| without_gvl(run)))
-            .map_err(|_| errors::execution("CEL execution panicked"))??;
+        // Time only the interpreter run, stopping before the GVL is reacquired. Keep the
+        // reading outside the result so a Ruby interrupt raised on reacquisition still reports it.
+        let mut elapsed = None;
+        let run = || {
+            let started = Instant::now();
+            let result = self.inner.execute(&ctx);
+            elapsed = Some(started.elapsed());
+            result
+        };
+        let result = panic::catch_unwind(AssertUnwindSafe(|| without_gvl(run)));
+        if let (Some(metrics), Some(elapsed)) = (&metrics, elapsed) {
+            *metrics.evaluation_elapsed.lock().unwrap() = Some(elapsed);
+        }
+        let result = result.map_err(|_| errors::execution("CEL execution panicked"))??;
 
         result
             .map_err(|e| errors::execution(e.to_string()))
@@ -567,6 +613,14 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
         method!(CancellationTokenWrap::is_cancelled, 0),
     )?;
 
+    let metrics_class = module.define_class("Metrics", ruby.class_object())?;
+    metrics_class.define_singleton_method("new", function!(MetricsWrap::new, 0))?;
+    metrics_class.define_method("compile_elapsed", method!(MetricsWrap::compile_elapsed, 0))?;
+    metrics_class.define_method(
+        "evaluation_elapsed",
+        method!(MetricsWrap::evaluation_elapsed, 0),
+    )?;
+
     let context_class = module.define_class("Context", ruby.class_object())?;
     context_class.define_singleton_method("new", function!(ContextWrap::new, 1))?;
     context_class.define_method("add_variable", method!(ContextWrap::add_variable, 2))?;
@@ -584,11 +638,11 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     duration_class.define_method("==", method!(DurationWrap::eq, 1))?;
 
     let program_class = module.define_class("Program", ruby.class_object())?;
-    program_class.define_singleton_method("compile", function!(ProgramWrap::compile, 3))?;
-    program_class.define_method("execute", method!(ProgramWrap::execute, 2))?;
+    program_class.define_singleton_method("compile", function!(ProgramWrap::compile, 4))?;
+    program_class.define_method("execute", method!(ProgramWrap::execute, 3))?;
     program_class.define_method(
         "execute_with_context",
-        method!(ProgramWrap::execute_with_context, 3),
+        method!(ProgramWrap::execute_with_context, 4),
     )?;
     program_class.define_method("references", method!(ProgramWrap::references, 0))?;
     program_class.define_method("expression", method!(ProgramWrap::expression, 0))?;

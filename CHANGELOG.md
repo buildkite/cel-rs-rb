@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0.beta1
+
+### Added
+
+- `CEL::Metrics` and a `metrics:` option on `CEL.compile`, `CEL::Program.compile`,
+  `CEL::Program#execute`, `#execute_with_context`, and `#call`.
+  `#compile_elapsed` and `#evaluation_elapsed` return the seconds spent in native
+  compilation and in the interpreter (with the GVL released), for successful and
+  failed calls. Results and deadline enforcement are unchanged.
+
 ## 0.4.1
 
 Upgrade to [cel 0.16.1](https://crates.io/crates/cel/0.16.1) from crates.io.

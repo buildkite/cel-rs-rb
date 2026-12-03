@@ -466,6 +466,60 @@ RSpec.describe CEL do
       expect(CEL.compile("1 + 1").execute(timeout: 0)).to eq(2)
     end
 
+    it "reports native compile and evaluation time for successes and failures" do
+      context = CEL::Context.build(items: [1, 2]) do |ctx|
+        ctx.define_function("delay") do
+          sleep(0.02)
+          true
+        end
+      end
+      metrics = CEL::Metrics.new
+      expect([metrics.compile_elapsed, metrics.evaluation_elapsed]).to eq([nil, nil])
+
+      program = CEL.compile("delay() && items.all(x, x > 0)", metrics: metrics)
+      compile_elapsed = metrics.compile_elapsed
+      expect(compile_elapsed).to be_a(Float).and(be > 0)
+      expect(metrics.evaluation_elapsed).to be_nil
+
+      expect(program.execute(context, metrics: metrics)).to eq(true)
+      expect(metrics.evaluation_elapsed).to be_a(Float).and(be >= 0.02)
+      expect(metrics.compile_elapsed).to eq(compile_elapsed)
+
+      failed = CEL::Metrics.new
+      expect { program.execute(context, timeout: 0.001, metrics: failed) }
+        .to raise_error(CEL::ExecutionError, /interrupt/i)
+      expect(failed.evaluation_elapsed).to be >= 0.02
+      expect { CEL::Program.compile("1 +", metrics: failed) }.to raise_error(CEL::ParseError)
+      expect(failed.compile_elapsed).to be_a(Float)
+
+      other = CEL::Metrics.new
+      expect(CEL.compile("1 + 1").call(metrics: other)).to eq(2)
+      expect(other.evaluation_elapsed).to be_a(Float)
+      expect(program.execute_with_context(context, metrics: other)).to eq(true)
+      expect(other.evaluation_elapsed).to be >= 0.02
+      expect { program.execute(metrics: Object.new) }.to raise_error(TypeError)
+      expect { CEL.compile("1", metrics: Object.new) }.to raise_error(TypeError)
+    end
+
+    it "keeps evaluation time when a Ruby thread interrupt arrives as the GVL returns" do
+      metrics = CEL::Metrics.new
+      program = CEL.compile("items.map(x, items.map(y, x + y).size()).size()")
+      context = CEL::Context.build(items: Array.new(2_000, 1))
+      runner = Thread.new do
+        program.execute(context, metrics: metrics)
+        :completed
+      rescue Interrupt
+        :interrupted
+      end
+      until runner.status == "sleep"
+        raise "execution finished before interruption" unless runner.alive?
+        Thread.pass
+      end
+      runner.raise(Interrupt)
+      expect(runner.value).to eq(:interrupted)
+      expect(metrics.evaluation_elapsed).to be_a(Float).and(be > 0)
+    end
+
     it "observes an elapsed deadline after a Ruby callback returns" do
       returned = false
       context = CEL::Context.build do |ctx|

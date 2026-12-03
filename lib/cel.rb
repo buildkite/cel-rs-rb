@@ -10,8 +10,8 @@ rescue LoadError
 end
 
 module CEL
-  def self.compile(source, extensions: [], max_iterations: 0)
-    Program.compile(source, extensions: extensions, max_iterations: max_iterations)
+  def self.compile(source, extensions: [], max_iterations: 0, metrics: nil)
+    Program.compile(source, extensions: extensions, max_iterations: max_iterations, metrics: metrics)
   end
 
   class Context
@@ -41,7 +41,7 @@ module CEL
     class << self
       alias_method :__native_compile, :compile
 
-      def compile(source, extensions: [], max_iterations: 0)
+      def compile(source, extensions: [], max_iterations: 0, metrics: nil)
         unless max_iterations.is_a?(Integer) && max_iterations >= 0
           raise ArgumentError, "max_iterations must be a non-negative Integer"
         end
@@ -49,26 +49,26 @@ module CEL
         names = extensions.map(&:to_s)
         raise ArgumentError, "Repeated CEL extension" if names.uniq.length != names.length
 
-        __native_compile(source, names, max_iterations)
+        __native_compile(source, names, max_iterations, metrics)
       end
     end
 
     alias_method :__native_execute, :execute
 
-    def execute(context = nil, timeout: nil, interrupt: nil)
-      return __native_execute(timeout, interrupt) if context.nil?
+    def execute(context = nil, timeout: nil, interrupt: nil, metrics: nil)
+      return __native_execute(timeout, interrupt, metrics) if context.nil?
 
-      execute_with_context(context, timeout: timeout, interrupt: interrupt)
+      execute_with_context(context, timeout: timeout, interrupt: interrupt, metrics: metrics)
     end
 
     alias_method :__native_execute_with_context, :execute_with_context
 
-    def execute_with_context(context, timeout: nil, interrupt: nil)
-      __native_execute_with_context(context, timeout, interrupt)
+    def execute_with_context(context, timeout: nil, interrupt: nil, metrics: nil)
+      __native_execute_with_context(context, timeout, interrupt, metrics)
     end
 
-    def call(context = nil, timeout: nil, interrupt: nil)
-      execute(context, timeout: timeout, interrupt: interrupt)
+    def call(context = nil, timeout: nil, interrupt: nil, metrics: nil)
+      execute(context, timeout: timeout, interrupt: interrupt, metrics: metrics)
     end
   end
 end

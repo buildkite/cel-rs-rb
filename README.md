@@ -135,13 +135,31 @@ Straight-line expressions, extension work outside comprehensions, and Ruby callb
 are not preempted. Once observed, interruption or budget exhaustion fails the whole
 evaluation with `CEL::ExecutionError`, even inside `||`, `&&`, or optional accessors.
 
+### Metrics
+
+Pass `metrics:` to any compile or execute method to time its native work:
+
+```ruby
+metrics = CEL::Metrics.new
+program = CEL.compile("items.all(x, x > 0)", metrics: metrics)
+program.execute(context, metrics: metrics)
+metrics.compile_elapsed    # => Float seconds, or nil
+metrics.evaluation_elapsed # => Float seconds, or nil
+```
+
+`evaluation_elapsed` covers the interpreter run, including Ruby callbacks, but not
+waiting for the GVL or converting values. Readings are wall time, recorded even when
+the step fails, and stay `nil` until the step runs. Use a new `CEL::Metrics` per
+measured call. Metrics do not enforce deadlines.
+
 ### API mapping
 
-- `CEL.compile(source, extensions: [], max_iterations: 0)` -> `CEL::Program`
-- `CEL::Program.compile(source, extensions: [], max_iterations: 0)` -> `CEL::Program`
-- `CEL::Program#execute(context = nil, timeout: nil, interrupt: nil)` -> Ruby value
+- `CEL.compile(source, extensions: [], max_iterations: 0, metrics: nil)` -> `CEL::Program`
+- `CEL::Program.compile(source, extensions: [], max_iterations: 0, metrics: nil)` -> `CEL::Program`
+- `CEL::Program#execute(context = nil, timeout: nil, interrupt: nil, metrics: nil)` -> Ruby value
 - `CEL::Program#references` -> `{ "variables" => [...], "functions" => [...] }`
 - `CEL::CancellationToken.new`, `#cancel!`, `#cancelled?` -> cooperative cancellation
+- `CEL::Metrics.new`, `#compile_elapsed`, `#evaluation_elapsed` -> native compile and evaluation time
 - `CEL::Context.new(empty = false)` -> context with builtins (`false`) or empty (`true`)
 - `CEL::Context#add_variable(name, value)`
 - `CEL::Context#define_function(name) { |*args| ... }`
