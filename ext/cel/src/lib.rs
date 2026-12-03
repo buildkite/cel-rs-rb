@@ -555,17 +555,20 @@ impl ProgramWrap {
             ctx.set_interrupt(&signal);
         }
 
-        // Time only the interpreter run, stopping before the GVL is reacquired.
+        // Time only the interpreter run, stopping before the GVL is reacquired. Keep the
+        // reading outside the result so a Ruby interrupt raised on reacquisition still reports it.
+        let mut elapsed = None;
         let run = || {
             let started = Instant::now();
             let result = self.inner.execute(&ctx);
-            (result, started.elapsed())
+            elapsed = Some(started.elapsed());
+            result
         };
-        let (result, elapsed) = panic::catch_unwind(AssertUnwindSafe(|| without_gvl(run)))
-            .map_err(|_| errors::execution("CEL execution panicked"))??;
-        if let Some(metrics) = &metrics {
+        let result = panic::catch_unwind(AssertUnwindSafe(|| without_gvl(run)));
+        if let (Some(metrics), Some(elapsed)) = (&metrics, elapsed) {
             *metrics.evaluation_elapsed.lock().unwrap() = Some(elapsed);
         }
+        let result = result.map_err(|_| errors::execution("CEL execution panicked"))??;
 
         result
             .map_err(|e| errors::execution(e.to_string()))

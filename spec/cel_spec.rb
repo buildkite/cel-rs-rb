@@ -501,6 +501,25 @@ RSpec.describe CEL do
       expect { CEL.compile("1", metrics: Object.new) }.to raise_error(TypeError)
     end
 
+    it "keeps evaluation time when a Ruby thread interrupt arrives as the GVL returns" do
+      metrics = CEL::Metrics.new
+      program = CEL.compile("items.map(x, items.map(y, x + y).size()).size()")
+      context = CEL::Context.build(items: Array.new(2_000, 1))
+      runner = Thread.new do
+        program.execute(context, metrics: metrics)
+        :completed
+      rescue Interrupt
+        :interrupted
+      end
+      until runner.status == "sleep"
+        raise "execution finished before interruption" unless runner.alive?
+        Thread.pass
+      end
+      runner.raise(Interrupt)
+      expect(runner.value).to eq(:interrupted)
+      expect(metrics.evaluation_elapsed).to be_a(Float).and(be > 0)
+    end
+
     it "observes an elapsed deadline after a Ruby callback returns" do
       returned = false
       context = CEL::Context.build do |ctx|
