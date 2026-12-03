@@ -4,11 +4,11 @@
 
 ### Added
 
-- `CEL::ExecutionMetrics` and a `metrics:` option on `CEL::Program#execute`,
-  `#execute_with_context`, and `#call`. After a call, `#native_elapsed` returns
-  the seconds the native interpreter ran with the GVL released, for successful
-  and failed evaluations. Results are unchanged, and deadline enforcement still
-  works as before.
+- `CEL::Metrics` and a `metrics:` option on `CEL.compile`, `CEL::Program.compile`,
+  `CEL::Program#execute`, `#execute_with_context`, and `#call`.
+  `#compile_elapsed` and `#evaluation_elapsed` return the seconds spent in native
+  compilation and in the interpreter (with the GVL released), for successful and
+  failed calls. Results and deadline enforcement are unchanged.
 
 ## 0.4.1
 

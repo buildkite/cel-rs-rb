@@ -135,42 +135,48 @@ Straight-line expressions, extension work outside comprehensions, and Ruby callb
 are not preempted. Once observed, interruption or budget exhaustion fails the whole
 evaluation with `CEL::ExecutionError`, even inside `||`, `&&`, or optional accessors.
 
-### Execution metrics
+### Metrics
 
-Pass a `CEL::ExecutionMetrics` to `execute`, `call`, or `execute_with_context`
-to read how long the native interpreter ran for one call:
+Pass a `CEL::Metrics` to read how long native compilation and evaluation took.
+`CEL.compile`, `CEL::Program.compile`, `execute`, `call`, and
+`execute_with_context` all accept `metrics:`:
 
 ```ruby
-metrics = CEL::ExecutionMetrics.new
+metrics = CEL::Metrics.new
+program = CEL.compile("items.all(x, x > 0)", metrics: metrics)
 begin
   program.execute(context, timeout: 0.05, metrics: metrics)
 ensure
-  metrics.native_elapsed # => Float seconds, or nil
+  metrics.compile_elapsed    # => Float seconds, or nil
+  metrics.evaluation_elapsed # => Float seconds, or nil
 end
 ```
 
-`native_elapsed` is monotonic elapsed time in seconds, measured in native code
-while the GVL is released. It stops before the GVL is reacquired, so it excludes
-waiting for the GVL, building the execution snapshot, and converting the result
-to Ruby. Elapsed time is wall time, so it still includes OS scheduling delays,
-and it includes time spent in Ruby callbacks, including any wait for the GVL
-inside them.
+Both readings are monotonic elapsed time in seconds, measured in native code:
 
-The value is recorded for failed evaluations too, including interrupted and
-budget-exhausted ones. Each call clears it first, so it is `nil` when a call
-fails before evaluation starts, such as on an invalid `timeout:`. Results are
-unchanged whether or not metrics are passed. Use one metrics object per call,
-or per thread, when executing concurrently. Metrics only report timing; they do
-not enforce deadlines.
+- `compile_elapsed` covers building the program's environment, including
+  extensions, and parsing the expression. Compilation holds the GVL.
+- `evaluation_elapsed` covers the interpreter run, which holds no GVL. It stops before the
+  GVL is reacquired, so it excludes waiting for the GVL, building the execution
+  snapshot, and converting the result to Ruby. It includes time spent in Ruby
+  callbacks, including any wait for the GVL inside them.
+
+Each is recorded even when the step fails: a `CEL::ParseError` from compilation,
+or an interrupted, budget-exhausted, or erroring evaluation. A reading stays `nil`
+until that step runs natively, and later calls overwrite it. Use a new
+`CEL::Metrics` for each compile or execution you measure; one object can cover a
+compile and an execute together. Elapsed time is wall time, so it still includes
+OS scheduling delays. Results are unchanged whether or not metrics are passed.
+Metrics only report timing; they do not enforce deadlines.
 
 ### API mapping
 
-- `CEL.compile(source, extensions: [], max_iterations: 0)` -> `CEL::Program`
-- `CEL::Program.compile(source, extensions: [], max_iterations: 0)` -> `CEL::Program`
+- `CEL.compile(source, extensions: [], max_iterations: 0, metrics: nil)` -> `CEL::Program`
+- `CEL::Program.compile(source, extensions: [], max_iterations: 0, metrics: nil)` -> `CEL::Program`
 - `CEL::Program#execute(context = nil, timeout: nil, interrupt: nil, metrics: nil)` -> Ruby value
 - `CEL::Program#references` -> `{ "variables" => [...], "functions" => [...] }`
 - `CEL::CancellationToken.new`, `#cancel!`, `#cancelled?` -> cooperative cancellation
-- `CEL::ExecutionMetrics.new`, `#native_elapsed` -> per-call native interpreter time
+- `CEL::Metrics.new`, `#compile_elapsed`, `#evaluation_elapsed` -> native compile and evaluation time
 - `CEL::Context.new(empty = false)` -> context with builtins (`false`) or empty (`true`)
 - `CEL::Context#add_variable(name, value)`
 - `CEL::Context#define_function(name) { |*args| ... }`

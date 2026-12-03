@@ -10,8 +10,8 @@ rescue LoadError
 end
 
 module CEL
-  def self.compile(source, extensions: [], max_iterations: 0)
-    Program.compile(source, extensions: extensions, max_iterations: max_iterations)
+  def self.compile(source, extensions: [], max_iterations: 0, metrics: nil)
+    Program.compile(source, extensions: extensions, max_iterations: max_iterations, metrics: metrics)
   end
 
   class Context
@@ -41,7 +41,7 @@ module CEL
     class << self
       alias_method :__native_compile, :compile
 
-      def compile(source, extensions: [], max_iterations: 0)
+      def compile(source, extensions: [], max_iterations: 0, metrics: nil)
         unless max_iterations.is_a?(Integer) && max_iterations >= 0
           raise ArgumentError, "max_iterations must be a non-negative Integer"
         end
@@ -49,7 +49,7 @@ module CEL
         names = extensions.map(&:to_s)
         raise ArgumentError, "Repeated CEL extension" if names.uniq.length != names.length
 
-        __native_compile(source, names, max_iterations)
+        __native_compile(source, names, max_iterations, metrics)
       end
     end
 

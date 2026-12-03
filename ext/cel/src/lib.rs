@@ -180,21 +180,29 @@ impl CancellationTokenWrap {
 }
 
 #[derive(Default)]
-#[magnus::wrap(class = "CEL::ExecutionMetrics", free_immediately, size)]
-struct ExecutionMetricsWrap {
-    native_elapsed: Mutex<Option<Duration>>,
+#[magnus::wrap(class = "CEL::Metrics", free_immediately, size)]
+struct MetricsWrap {
+    compile_elapsed: Mutex<Option<Duration>>,
+    evaluation_elapsed: Mutex<Option<Duration>>,
 }
 
-impl ExecutionMetricsWrap {
+impl MetricsWrap {
     fn new() -> Self {
         Self::default()
     }
 
-    fn native_elapsed(&self) -> Option<f64> {
-        self.native_elapsed
+    fn compile_elapsed(&self) -> Option<f64> {
+        self.compile_elapsed
             .lock()
             .unwrap()
-            .map(|elapsed| elapsed.as_secs_f64())
+            .map(|e| e.as_secs_f64())
+    }
+
+    fn evaluation_elapsed(&self) -> Option<f64> {
+        self.evaluation_elapsed
+            .lock()
+            .unwrap()
+            .map(|e| e.as_secs_f64())
     }
 }
 
@@ -464,8 +472,10 @@ impl ProgramWrap {
         source: String,
         extensions: Vec<String>,
         max_iterations: u64,
+        metrics: Option<Obj<MetricsWrap>>,
     ) -> Result<Self, Error> {
         let ruby = Ruby::get().expect("ruby runtime");
+        let started = Instant::now();
         let mut env = cel::Env::stdlib();
         env.set_options(cel::RuntimeOptions::default().with_max_iterations(max_iterations));
         for name in extensions {
@@ -486,7 +496,11 @@ impl ProgramWrap {
                 .map_err(|e| Error::new(ruby.exception_arg_error(), e.to_string()))?;
         }
         let env = Arc::new(env);
-        env.compile(&source)
+        let compiled = env.compile(&source);
+        if let Some(metrics) = &metrics {
+            *metrics.compile_elapsed.lock().unwrap() = Some(started.elapsed());
+        }
+        compiled
             .map(|inner| Self { inner, env })
             .map_err(|e: ParseErrors| errors::parse(e.to_string()))
     }
@@ -495,7 +509,7 @@ impl ProgramWrap {
         &self,
         timeout: Option<f64>,
         interrupt: Option<Obj<CancellationTokenWrap>>,
-        metrics: Option<Obj<ExecutionMetricsWrap>>,
+        metrics: Option<Obj<MetricsWrap>>,
     ) -> Result<Value, Error> {
         self.execute_with_context(&ContextWrap::new(false), timeout, interrupt, metrics)
     }
@@ -505,13 +519,9 @@ impl ProgramWrap {
         context: &ContextWrap,
         timeout: Option<f64>,
         interrupt: Option<Obj<CancellationTokenWrap>>,
-        metrics: Option<Obj<ExecutionMetricsWrap>>,
+        metrics: Option<Obj<MetricsWrap>>,
     ) -> Result<Value, Error> {
         let ruby = Ruby::get().expect("ruby runtime");
-        // Clear any earlier reading so a call that fails before evaluation reports nil.
-        if let Some(metrics) = &metrics {
-            *metrics.native_elapsed.lock().unwrap() = None;
-        }
         let timeout = timeout
             .map(|seconds| {
                 Duration::try_from_secs_f64(seconds).map_err(|_| {
@@ -554,7 +564,7 @@ impl ProgramWrap {
         let (result, elapsed) = panic::catch_unwind(AssertUnwindSafe(|| without_gvl(run)))
             .map_err(|_| errors::execution("CEL execution panicked"))??;
         if let Some(metrics) = &metrics {
-            *metrics.native_elapsed.lock().unwrap() = Some(elapsed);
+            *metrics.evaluation_elapsed.lock().unwrap() = Some(elapsed);
         }
 
         result
@@ -600,11 +610,12 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
         method!(CancellationTokenWrap::is_cancelled, 0),
     )?;
 
-    let metrics_class = module.define_class("ExecutionMetrics", ruby.class_object())?;
-    metrics_class.define_singleton_method("new", function!(ExecutionMetricsWrap::new, 0))?;
+    let metrics_class = module.define_class("Metrics", ruby.class_object())?;
+    metrics_class.define_singleton_method("new", function!(MetricsWrap::new, 0))?;
+    metrics_class.define_method("compile_elapsed", method!(MetricsWrap::compile_elapsed, 0))?;
     metrics_class.define_method(
-        "native_elapsed",
-        method!(ExecutionMetricsWrap::native_elapsed, 0),
+        "evaluation_elapsed",
+        method!(MetricsWrap::evaluation_elapsed, 0),
     )?;
 
     let context_class = module.define_class("Context", ruby.class_object())?;
@@ -624,7 +635,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     duration_class.define_method("==", method!(DurationWrap::eq, 1))?;
 
     let program_class = module.define_class("Program", ruby.class_object())?;
-    program_class.define_singleton_method("compile", function!(ProgramWrap::compile, 3))?;
+    program_class.define_singleton_method("compile", function!(ProgramWrap::compile, 4))?;
     program_class.define_method("execute", method!(ProgramWrap::execute, 3))?;
     program_class.define_method(
         "execute_with_context",
