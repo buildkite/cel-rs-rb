@@ -466,6 +466,35 @@ RSpec.describe CEL do
       expect(CEL.compile("1 + 1").execute(timeout: 0)).to eq(2)
     end
 
+    it "reports native elapsed time per call for successful and failed executions" do
+      context = CEL::Context.build(items: [1, 2]) do |ctx|
+        ctx.define_function("delay") do
+          sleep(0.02)
+          true
+        end
+      end
+      program = CEL.compile("delay() && items.all(x, x > 0)")
+      metrics = CEL::ExecutionMetrics.new
+      expect(metrics.native_elapsed).to be_nil
+
+      expect(program.execute(context, metrics: metrics)).to eq(true)
+      expect(metrics.native_elapsed).to be_a(Float).and(be >= 0.02)
+
+      expect { program.execute(context, timeout: 0.001, metrics: metrics) }
+        .to raise_error(CEL::ExecutionError, /interrupt/i)
+      expect(metrics.native_elapsed).to be >= 0.02
+
+      expect { program.execute(context, timeout: -1, metrics: metrics) }.to raise_error(ArgumentError)
+      expect(metrics.native_elapsed).to be_nil
+
+      fast = CEL::ExecutionMetrics.new
+      expect(CEL.compile("1 + 1").call(metrics: fast)).to eq(2)
+      expect(fast.native_elapsed).to be_a(Float)
+      expect(program.execute_with_context(context, metrics: fast)).to eq(true)
+      expect(fast.native_elapsed).to be >= 0.02
+      expect { program.execute(metrics: Object.new) }.to raise_error(TypeError)
+    end
+
     it "observes an elapsed deadline after a Ruby callback returns" do
       returned = false
       context = CEL::Context.build do |ctx|

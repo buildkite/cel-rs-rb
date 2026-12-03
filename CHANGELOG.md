@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `CEL::ExecutionMetrics` and a `metrics:` option on `CEL::Program#execute`,
+  `#execute_with_context`, and `#call`. After a call, `#native_elapsed` returns
+  the seconds the native interpreter ran with the GVL released, for successful
+  and failed evaluations. Results are unchanged, and deadline enforcement still
+  works as before.
+
 ## 0.4.1
 
 Upgrade to [cel 0.16.1](https://crates.io/crates/cel/0.16.1) from crates.io.

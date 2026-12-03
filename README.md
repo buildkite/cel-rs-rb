@@ -135,13 +135,42 @@ Straight-line expressions, extension work outside comprehensions, and Ruby callb
 are not preempted. Once observed, interruption or budget exhaustion fails the whole
 evaluation with `CEL::ExecutionError`, even inside `||`, `&&`, or optional accessors.
 
+### Execution metrics
+
+Pass a `CEL::ExecutionMetrics` to `execute`, `call`, or `execute_with_context`
+to read how long the native interpreter ran for one call:
+
+```ruby
+metrics = CEL::ExecutionMetrics.new
+begin
+  program.execute(context, timeout: 0.05, metrics: metrics)
+ensure
+  metrics.native_elapsed # => Float seconds, or nil
+end
+```
+
+`native_elapsed` is monotonic elapsed time in seconds, measured in native code
+while the GVL is released. It stops before the GVL is reacquired, so it excludes
+waiting for the GVL, building the execution snapshot, and converting the result
+to Ruby. Elapsed time is wall time, so it still includes OS scheduling delays,
+and it includes time spent in Ruby callbacks, including any wait for the GVL
+inside them.
+
+The value is recorded for failed evaluations too, including interrupted and
+budget-exhausted ones. Each call clears it first, so it is `nil` when a call
+fails before evaluation starts, such as on an invalid `timeout:`. Results are
+unchanged whether or not metrics are passed. Use one metrics object per call,
+or per thread, when executing concurrently. Metrics only report timing; they do
+not enforce deadlines.
+
 ### API mapping
 
 - `CEL.compile(source, extensions: [], max_iterations: 0)` -> `CEL::Program`
 - `CEL::Program.compile(source, extensions: [], max_iterations: 0)` -> `CEL::Program`
-- `CEL::Program#execute(context = nil, timeout: nil, interrupt: nil)` -> Ruby value
+- `CEL::Program#execute(context = nil, timeout: nil, interrupt: nil, metrics: nil)` -> Ruby value
 - `CEL::Program#references` -> `{ "variables" => [...], "functions" => [...] }`
 - `CEL::CancellationToken.new`, `#cancel!`, `#cancelled?` -> cooperative cancellation
+- `CEL::ExecutionMetrics.new`, `#native_elapsed` -> per-call native interpreter time
 - `CEL::Context.new(empty = false)` -> context with builtins (`false`) or empty (`true`)
 - `CEL::Context#add_variable(name, value)`
 - `CEL::Context#define_function(name) { |*args| ... }`

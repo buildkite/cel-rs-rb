@@ -14,7 +14,7 @@ use std::ffi::c_void;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 mod errors {
     use magnus::prelude::*;
@@ -176,6 +176,25 @@ impl CancellationTokenWrap {
 
     fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Relaxed)
+    }
+}
+
+#[derive(Default)]
+#[magnus::wrap(class = "CEL::ExecutionMetrics", free_immediately, size)]
+struct ExecutionMetricsWrap {
+    native_elapsed: Mutex<Option<Duration>>,
+}
+
+impl ExecutionMetricsWrap {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn native_elapsed(&self) -> Option<f64> {
+        self.native_elapsed
+            .lock()
+            .unwrap()
+            .map(|elapsed| elapsed.as_secs_f64())
     }
 }
 
@@ -476,8 +495,9 @@ impl ProgramWrap {
         &self,
         timeout: Option<f64>,
         interrupt: Option<Obj<CancellationTokenWrap>>,
+        metrics: Option<Obj<ExecutionMetricsWrap>>,
     ) -> Result<Value, Error> {
-        self.execute_with_context(&ContextWrap::new(false), timeout, interrupt)
+        self.execute_with_context(&ContextWrap::new(false), timeout, interrupt, metrics)
     }
 
     fn execute_with_context(
@@ -485,8 +505,13 @@ impl ProgramWrap {
         context: &ContextWrap,
         timeout: Option<f64>,
         interrupt: Option<Obj<CancellationTokenWrap>>,
+        metrics: Option<Obj<ExecutionMetricsWrap>>,
     ) -> Result<Value, Error> {
         let ruby = Ruby::get().expect("ruby runtime");
+        // Clear any earlier reading so a call that fails before evaluation reports nil.
+        if let Some(metrics) = &metrics {
+            *metrics.native_elapsed.lock().unwrap() = None;
+        }
         let timeout = timeout
             .map(|seconds| {
                 Duration::try_from_secs_f64(seconds).map_err(|_| {
@@ -520,9 +545,17 @@ impl ProgramWrap {
             ctx.set_interrupt(&signal);
         }
 
-        let run = || self.inner.execute(&ctx);
-        let result = panic::catch_unwind(AssertUnwindSafe(|| without_gvl(run)))
+        // Time only the interpreter run, stopping before the GVL is reacquired.
+        let run = || {
+            let started = Instant::now();
+            let result = self.inner.execute(&ctx);
+            (result, started.elapsed())
+        };
+        let (result, elapsed) = panic::catch_unwind(AssertUnwindSafe(|| without_gvl(run)))
             .map_err(|_| errors::execution("CEL execution panicked"))??;
+        if let Some(metrics) = &metrics {
+            *metrics.native_elapsed.lock().unwrap() = Some(elapsed);
+        }
 
         result
             .map_err(|e| errors::execution(e.to_string()))
@@ -567,6 +600,13 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
         method!(CancellationTokenWrap::is_cancelled, 0),
     )?;
 
+    let metrics_class = module.define_class("ExecutionMetrics", ruby.class_object())?;
+    metrics_class.define_singleton_method("new", function!(ExecutionMetricsWrap::new, 0))?;
+    metrics_class.define_method(
+        "native_elapsed",
+        method!(ExecutionMetricsWrap::native_elapsed, 0),
+    )?;
+
     let context_class = module.define_class("Context", ruby.class_object())?;
     context_class.define_singleton_method("new", function!(ContextWrap::new, 1))?;
     context_class.define_method("add_variable", method!(ContextWrap::add_variable, 2))?;
@@ -585,10 +625,10 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
 
     let program_class = module.define_class("Program", ruby.class_object())?;
     program_class.define_singleton_method("compile", function!(ProgramWrap::compile, 3))?;
-    program_class.define_method("execute", method!(ProgramWrap::execute, 2))?;
+    program_class.define_method("execute", method!(ProgramWrap::execute, 3))?;
     program_class.define_method(
         "execute_with_context",
-        method!(ProgramWrap::execute_with_context, 3),
+        method!(ProgramWrap::execute_with_context, 4),
     )?;
     program_class.define_method("references", method!(ProgramWrap::references, 0))?;
     program_class.define_method("expression", method!(ProgramWrap::expression, 0))?;

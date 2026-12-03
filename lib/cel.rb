@@ -55,20 +55,20 @@ module CEL
 
     alias_method :__native_execute, :execute
 
-    def execute(context = nil, timeout: nil, interrupt: nil)
-      return __native_execute(timeout, interrupt) if context.nil?
+    def execute(context = nil, timeout: nil, interrupt: nil, metrics: nil)
+      return __native_execute(timeout, interrupt, metrics) if context.nil?
 
-      execute_with_context(context, timeout: timeout, interrupt: interrupt)
+      execute_with_context(context, timeout: timeout, interrupt: interrupt, metrics: metrics)
     end
 
     alias_method :__native_execute_with_context, :execute_with_context
 
-    def execute_with_context(context, timeout: nil, interrupt: nil)
-      __native_execute_with_context(context, timeout, interrupt)
+    def execute_with_context(context, timeout: nil, interrupt: nil, metrics: nil)
+      __native_execute_with_context(context, timeout, interrupt, metrics)
     end
 
-    def call(context = nil, timeout: nil, interrupt: nil)
-      execute(context, timeout: timeout, interrupt: interrupt)
+    def call(context = nil, timeout: nil, interrupt: nil, metrics: nil)
+      execute(context, timeout: timeout, interrupt: interrupt, metrics: metrics)
     end
   end
 end
