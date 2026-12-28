@@ -30,6 +30,13 @@ steps:
 
       - label: ":ruby: Ruby 4.0"
         command: mise run ci:test
+        env:
+          MISE_ENV: ruby-4.0
+        plugins:
+          - mise#v1.1.4: *mise_plugin
+
+      - label: ":ruby: Ruby 4.1"
+        command: mise run ci:test
         plugins:
           - mise#v1.1.4: *mise_plugin
 
