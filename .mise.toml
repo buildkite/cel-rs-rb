@@ -6,7 +6,7 @@ compile = false
 github_attestations = false
 
 [tools]
-ruby = "4.0"
+ruby = "4.1"
 rust = "1.96.0"
 
 [env]
@@ -94,7 +94,7 @@ echo "OK: tag '$tag' matches version.rb ('$version')"
 description = "Cross-compile a native gem for RELEASE_PLATFORM"
 run = """
 test -n "${RELEASE_PLATFORM:-}" || { echo "RELEASE_PLATFORM is required" >&2; exit 1; }
-bundle exec rb-sys-dock --platform "$RELEASE_PLATFORM" --ruby-versions "3.3,3.4,4.0" --build
+bundle exec rb-sys-dock --platform "$RELEASE_PLATFORM" --ruby-versions "3.3,3.4,4.0,4.1" --build
 """
 depends = ["deps"]
 

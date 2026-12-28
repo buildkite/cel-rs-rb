@@ -226,7 +226,7 @@ Uses [mise](https://mise.jdx.dev/) for versions:
 
 ```toml
 [tools]
-ruby = "4.0"
+ruby = "4.1"
 rust = "1.96.0"
 ```
 
@@ -242,7 +242,7 @@ This runs:
 - native extension compile
 - `rspec`
 
-CI also runs the test suite on Ruby 3.3, Ruby 3.4, and Ruby 4.0 through Buildkite.
+CI also runs the test suite on Ruby 3.3, Ruby 3.4, Ruby 4.0, and Ruby 4.1 through Buildkite.
 
 ## Releasing
 
